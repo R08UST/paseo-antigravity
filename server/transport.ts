@@ -6,6 +6,7 @@ import { Watch, defaults, type Limits, type StallWatchConfig } from "./watch";
 import { stopProcessGroup } from "./process-group";
 import { ToolResultMapper } from "./tool-results";
 import { LoadBoundary } from "./load-boundary";
+import { JOB_SETUP_FAILED, JOB_START_FAILED, windowsJobLaunch } from "./windows-job";
 
 export interface Context {
   cwd: string;
@@ -61,18 +62,22 @@ export function createTransport(
   onStall: (turnId: string) => void = () => {},
   stallConfig?: () => StallWatchConfig,
 ): OwnedTransport {
-  if (process.platform === "win32")
-    throw new Error("Current process-group management only supports macOS and Linux.");
   for (const [key, value] of Object.entries(limits)) {
     if ((key === "quietDiag" || key === "stall") && value === undefined) continue;
     if (value === undefined || !Number.isFinite(value) || value <= 0)
       throw new Error("Watch time limits must be positive numbers.");
   }
-  const child = spawn(launch.command, launch.args, {
+  const win = process.platform === "win32";
+  const run = win
+    ? windowsJobLaunch(launch.command, launch.args)
+    : { command: launch.command, args: launch.args, env: {} };
+  const child = spawn(run.command, run.args, {
     cwd: context.cwd,
-    env: { ...launch.env, ...context.env },
+    env: { ...launch.env, ...context.env, ...run.env },
     shell: false,
-    detached: true,
+    // Windows: the Job Object helper owns the tree; detached would only open a console.
+    detached: !win,
+    windowsHide: true,
     stdio: "pipe",
   });
   const watch = new Watch(limits, stallConfig);
@@ -360,6 +365,9 @@ export function createTransport(
   child.stdout.once("end", endOutput);
   child.once("exit", (code, signal) => {
     exitInfo = { code, signal };
+    // The Windows helper reports what a direct spawn would have raised itself.
+    if (win && code === JOB_START_FAILED) fail("Failed to start official agy; check Paseo's executable path.");
+    if (win && code === JOB_SETUP_FAILED) fail("Could not create a Windows Job Object; the CLI process tree cannot be managed.");
     exited();
     if (child.stdout.readableEnded) void endOutput();
     else drainThenClose();

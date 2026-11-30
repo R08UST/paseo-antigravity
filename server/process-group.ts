@@ -51,12 +51,23 @@ export function stopProcessGroup(pid: number | undefined, graceMs = 1000) {
     ? Promise.resolve(undefined)
     : stopGroup(
         {
-          signal: (s) => {
-            process.kill(-pid, s);
-          },
+          signal:
+            process.platform === "win32"
+              ? windowsSignal(pid)
+              : (s) => {
+                  process.kill(-pid, s);
+                },
           sleep,
           now: () => performance.now(),
         },
         graceMs,
       );
+}
+// On Windows the pid is the Job Object helper (see windows-job.ts). Terminating it
+// closes the job, which kills every descendant, including orphans. Windows has no
+// graceful console signal, so SIGTERM and SIGKILL are both TerminateProcess.
+export function windowsSignal(pid: number): GroupOps["signal"] {
+  return (signal) => {
+    process.kill(pid, signal === 0 ? 0 : "SIGKILL");
+  };
 }

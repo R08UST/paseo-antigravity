@@ -9,7 +9,7 @@ Both providers run the official `agy acp` CLI on top of Paseo's ACP SDK and shar
 | Built-in Antigravity ACP provider issue | Better Paseo Antigravity enhancement |
 | --- | --- |
 | Upstream SSE silence while TCP remains connected | Optional SSE stall auto-recovery (off by default to protect long thinking such as Extra High mode). Enable it in Settings → Plugins → Better Paseo Antigravity with configurable silence timeout (`10–3600s`, default `300s`) and maximum retries (`0–10`, default `3`) using exponential backoff (`2s -> 4s -> 8s`) when substantive progress occurs. Zero-progress stalls circuit-break immediately; foreground tools, approvals, replay and observed unfinished background jobs block recovery. |
-| Hung stop/cancel requests and orphaned processes | Bounds explicit Stop delivery independently of a blocked write queue, targets only the in-flight requests, foreground tools, and approvals active at cancel time (including restored approvals without an active turn) with a 5-second fallback deadline, and runs a time-bounded graceful ACP close followed by detached POSIX process-group cleanup. Later requests never inherit an old cancel deadline. |
+| Hung stop/cancel requests and orphaned processes | Bounds explicit Stop delivery independently of a blocked write queue, targets only the in-flight requests, foreground tools, and approvals active at cancel time (including restored approvals without an active turn) with a 5-second fallback deadline, and runs a time-bounded graceful ACP close followed by detached POSIX process-group cleanup (a Job Object on Windows). Later requests never inherit an old cancel deadline. |
 | Swallowed root-cause errors on disconnect | Captures the underlying transport, watchdog, exit-code, or signal diagnostics before closing the stream so generic SDK errors do not hide the real cause. |
 | Truncated or stalled large history replays | Follows the native `session/load` boundary in `agy >= 1.5.15`, preserving wire order, fragmented UTF-8 decoding, and backpressure without waiting for stream silence. Live updates appear immediately after restore without requiring a new prompt. |
 | False timeouts after laptop sleep/wake | Detects host suspend and clock jumps (>5s timer gap), rebasing pre-sleep work (including work started in the final timer slice before suspend) while keeping fresh post-wake deadlines intact. |
@@ -53,7 +53,7 @@ A completed launcher is not a completed background job. Ordinary non-daemon back
 
 ## Setup and requirements
 
-- **OS**: macOS or Linux (Windows is unsupported due to POSIX process-group signaling).
+- **OS**: macOS, Linux or Windows (Windows cleanup uses a Job Object instead of POSIX process groups).
 - **Paseo**: `>=0.17.3`.
 - **Antigravity CLI**: Official `agy` `>=1.5.15` installed and signed in on the daemon host (`1.5.16` recommended for its upstream subagent approval/question forwarding fix).
 - **Plugin settings (optional)**: Stored per daemon host under Settings → Plugins → Better Paseo Antigravity across two independent settings documents: `usage-quota` (plan-quota usage in Host → Usage → Plan usage via official `agy -p /usage --output-format json`, enabled by default and toggleable live) and `stall-recovery` (SSE stall auto-recovery, disabled by default; configurable silence timeout `10–3600s` default `300s` and max retries `0–10` default `3`). Changes apply live without reloading the plugin.

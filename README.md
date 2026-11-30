@@ -25,7 +25,7 @@ Paseo's built-in Antigravity provider can run into reliability issues during rea
 | Failure mode | How Better Paseo Antigravity handles it |
 | --- | --- |
 | Upstream SSE silent stalls vs. legitimate waits | Optional SSE stall auto-recovery (**off by default** to avoid interrupting long thinking such as Extra High mode). Enable it in **Settings → Plugins → Better Paseo Antigravity** and configure silence timeout (`10–3600s`, default `300s`) and max retries (`0–10`, default `3`) with exponential backoff (`2s -> 4s -> 8s`). Zero-progress repeats circuit-break immediately; foreground tools, approvals, replay and observed unfinished background jobs block recovery. Original user prompts are never replayed. |
-| Hung stop/cancel & orphaned processes | Bounds explicit Stop delivery independently of the write queue, retains a 5-second fallback deadline per canceled target, followed by time-bounded graceful ACP close and detached POSIX process-group cleanup (`SIGTERM` → 1s grace → `SIGKILL`). |
+| Hung stop/cancel & orphaned processes | Bounds explicit Stop delivery independently of the write queue, retains a 5-second fallback deadline per canceled target, followed by time-bounded graceful ACP close and detached POSIX process-group cleanup (`SIGTERM` → 1s grace → `SIGKILL`); on Windows, a `KILL_ON_JOB_CLOSE` Job Object terminates the whole tree, orphans included. |
 | Cancel races & stale tool tracking | Ignores idle cancels, isolates `session/load` replay from live tracking, scopes cancel deadlines per target, and retires tools only on explicit tool-terminal events. |
 | Swallowed root-cause errors | Records transport, watchdog, exit-code, and signal failure details before closing the stream so generic SDK errors never hide the real cause. |
 | Broken large history replay | Uses `agy >= 1.5.15`'s protocol-ordered `session/load` boundary with fragmented UTF-8 decoding and backpressure safety; live updates appear immediately after restore. |
@@ -40,7 +40,7 @@ Paseo's built-in Antigravity provider can run into reliability issues during rea
   - Permits up to the configured maximum continuations per user round (`0–10`, default `3`; `0` auto-cancels without continuing) when each continuation makes substantive progress (non-blank assistant text or completed/failed tool calls). Zero-progress stalls circuit-break immediately without retrying. Stop, new user input, turning the setting off (which irreversibly invalidates in-flight or pending continuations), and connection failure invalidate pending continuation immediately. Settings are host-scoped and apply live without reloading the plugin (enabling mid-turn starts a fresh silence window; lowering the threshold keeps currently accumulated silence and may trigger on the next poll).
 - **Reliable cancellation and process-group cleanup**
   - Enforces a 5-second fallback deadline for canceled prompts, foreground tools and approvals, including restored approvals without an active turn.
-  - Performs a time-bounded graceful ACP close (5-second grace) followed by detached POSIX process-group cleanup (`SIGTERM` with 1-second grace, then `SIGKILL`).
+  - Performs a time-bounded graceful ACP close (5-second grace) followed by detached POSIX process-group cleanup (`SIGTERM` with 1-second grace, then `SIGKILL`). On Windows the CLI runs inside a `KILL_ON_JOB_CLOSE` Job Object, so cleanup reaches every descendant, including orphaned grandchildren that `taskkill /T` would miss.
   - Handles `ESRCH` and `EPERM` races safely so exited leaders never cause infinite waits or stray signals.
 - **Cancel race and stale tool-call protection**
   - Ignores idle cancel requests so they cannot poison or kill a subsequent turn.
@@ -99,7 +99,7 @@ Background guards have two scopes. Ordinary non-daemon background `run_command`,
 
 ## Requirements
 
-- **OS**: macOS or Linux (Windows is not currently supported due to POSIX process-group signaling)
+- **OS**: macOS, Linux or Windows (Windows uses a Job Object helper compiled once with the built-in PowerShell `Add-Type`)
 - **Paseo**: `>=0.17.3`
 - **Antigravity CLI**: Official `agy` `>=1.5.15`, installed and signed in on the daemon host
 
