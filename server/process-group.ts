@@ -46,14 +46,18 @@ export async function stopGroup(
   if ((await attempt("SIGKILL")) === "denied")
     return "Could not confirm that the Antigravity process group exited (signal denied by OS). Check local process permissions.";
 }
-export function stopProcessGroup(pid: number | undefined, graceMs = 1000) {
+/**
+ * `treeExited` is required on Windows: it reports that the CLI itself is gone (see
+ * windows-job.ts), so cleanup resolves only after the tree exits, as on POSIX.
+ */
+export function stopProcessGroup(pid: number | undefined, graceMs = 1000, treeExited?: () => boolean) {
   return pid === undefined
     ? Promise.resolve(undefined)
     : stopGroup(
         {
           signal:
             process.platform === "win32"
-              ? windowsSignal(pid)
+              ? windowsSignal(pid, treeExited ?? (() => false))
               : (s) => {
                   process.kill(-pid, s);
                 },
@@ -65,9 +69,18 @@ export function stopProcessGroup(pid: number | undefined, graceMs = 1000) {
 }
 // On Windows the pid is the Job Object helper (see windows-job.ts). Terminating it
 // closes the job, which kills every descendant, including orphans. Windows has no
-// graceful console signal, so SIGTERM and SIGKILL are both TerminateProcess.
-export function windowsSignal(pid: number): GroupOps["signal"] {
+// graceful console signal, so SIGTERM and SIGKILL are both TerminateProcess. The
+// kernel tears the job down asynchronously, so the group counts as gone only once
+// `treeExited` confirms the CLI has exited, not when the helper has.
+export function windowsSignal(pid: number, treeExited: () => boolean): GroupOps["signal"] {
   return (signal) => {
-    process.kill(pid, signal === 0 ? 0 : "SIGKILL");
+    if (signal !== 0) {
+      try {
+        process.kill(pid, "SIGKILL");
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+      }
+    }
+    if (treeExited()) throw Object.assign(new Error("Process tree exited."), { code: "ESRCH" });
   };
 }

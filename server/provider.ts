@@ -17,6 +17,7 @@ import { vendor, options } from "./vendor";
 import { defaults, turnMetadata, type Limits } from "./watch";
 import { normalizeSessionCwds } from "./session-cwd";
 import { checkCliVersion, cliVersion } from "./cli-version";
+import { prepareWindowsHelper } from "./windows-job";
 import { getCatalogCacheKey } from "./catalog-cache-key";
 import { Recovery, type RecoveryConfig, type RecoveryOptions } from "./recovery";
 import { STALL_RECOVERY_DEFAULTS } from "../shared/settings";
@@ -98,7 +99,8 @@ export function provider(
             id: "better-paseo-antigravity",
             label: "Better Paseo Antigravity",
             acpOptions: { startupTimeoutMs: remaining() },
-            connector: () => {
+            connector: async () => {
+              if (process.platform === "win32") await prepareWindowsHelper();
               const t = createTransport(
                 launch,
                 { cwd: homedir(), env: {} },
@@ -221,9 +223,10 @@ export function provider(
         label: "Better Paseo Antigravity",
         acpOptions: options,
         transformers: [vendor],
-        connector: () => {
-          if (closed) throw new Error("Provider is closed.");
+        connector: async () => {
           const context = scope.getStore() ?? { cwd: homedir(), env: {} };
+          if (process.platform === "win32") await prepareWindowsHelper();
+          if (closed) throw new Error("Provider is closed.");
           if (context.sessionId) failures.delete(context.sessionId);
           const transport = createTransport(
             launch,

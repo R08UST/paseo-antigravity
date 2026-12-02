@@ -180,6 +180,8 @@ pnpm test:current
 
 The isolated dependency tree avoids incompatible SDK peer versions. Its test-only module hook injects the newer public SDK into the actual plugin provider, as the host does; baseline dependencies are unchanged. `test:questions` runs question-card and Stop pressure scenarios; `test:current` runs the full regression suite plus question integrations against `0.18.2`. Newer SDKs strip unknown input fields, so the pressure suite uses a genuinely invalid known field there while retaining the baseline's rejection/rollback case. See `VALIDATION.md` for results and the Stop delivery fix found during review.
 
+On Windows (also run in CI by `.github/workflows/windows.yml`) the same suites apply. Tests that exercise POSIX-only behavior (signal exit status, execute bits, shebang scripts, POSIX path semantics) skip there with a stated reason; grep `posixOnly(` for the list. The pipe-lifecycle tests in `tests/windows-job.test.ts` compile a native CLI fixture and need `gcc` on `PATH`. Locally they skip without it, but CI fails instead.
+
 To run the live integration test against your local signed-in `agy` CLI:
 
 ```bash

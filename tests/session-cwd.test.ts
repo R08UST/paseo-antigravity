@@ -5,6 +5,22 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { normalizeSessionCwd, normalizeSessionCwds } from "../server/session-cwd.ts";
+import { posixOnly } from "./platform.ts";
+
+// A file name containing "?" cannot exist on Windows.
+const windowsSafe = (name: string) => process.platform !== "win32" || !name.includes("?");
+// CI runners may create symlinks; unprivileged Windows needs Developer Mode.
+const symlinks = (() => {
+  const dir = mkdtempSync(join(tmpdir(), "agy-link-"));
+  try {
+    symlinkSync(dir, join(dir, "link"));
+    return {};
+  } catch {
+    return { skip: "symlink creation is not permitted here (Windows needs Developer Mode or admin)" };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+})();
 
 const filesystem = (probe: (path: string) => { isDirectory(): boolean }) => ({
   lstat: probe,
@@ -23,7 +39,7 @@ function fixture(t: test.TestContext) {
 }
 
 for (const name of ["中文项目", "space name", "café 🚀", "a+b #?%&", "中文/嵌套 项目"]) {
-  test(`decodes one existing absolute directory: ${name}`, (t) => {
+  test(`decodes one existing absolute directory: ${name}`, windowsSafe(name) ? {} : posixOnly("'?' is not valid in Windows file names"), (t) => {
     const { root, dir } = fixture(t);
     const actual = dir(name);
     const encoded = join(root, name.split("/").map(encodeURIComponent).join("/"));
@@ -66,7 +82,7 @@ test("keeps missing paths and files instead of claiming they are directories", (
   assert.equal(normalizeSessionCwd(literalFile), literalFile);
 });
 
-test("does not canonicalize existing symlinks", (t) => {
+test("does not canonicalize existing symlinks", symlinks, (t) => {
   const { root, dir } = fixture(t);
   const actual = dir("target");
   const literalLink = join(root, "literal%20link");
@@ -78,7 +94,7 @@ test("does not canonicalize existing symlinks", (t) => {
   assert.equal(normalizeSessionCwd(join(root, "decoded%20link")), decodedLink);
 });
 
-test("preserves dangling literal symlinks instead of selecting another directory", (t) => {
+test("preserves dangling literal symlinks instead of selecting another directory", symlinks, (t) => {
   const { root, dir } = fixture(t);
   const original = join(root, "literal%20link");
   symlinkSync(join(root, "missing-target"), original);
@@ -86,7 +102,7 @@ test("preserves dangling literal symlinks instead of selecting another directory
   assert.equal(normalizeSessionCwd(original), original);
 });
 
-test("preserves pathless file URLs but converts explicit root URLs", () => {
+test("preserves pathless file URLs but converts explicit root URLs", posixOnly("file:/// has no single filesystem root on Windows"), () => {
   for (const url of ["file://", "file://localhost", "FILE://", "FILE://LOCALHOST"]) {
     unchangedWithoutStat(url);
   }
@@ -97,7 +113,7 @@ test("preserves pathless file URLs but converts explicit root URLs", () => {
 
 test("converts explicit local file URLs with Node URL semantics", (t) => {
   const { root, dir } = fixture(t);
-  for (const name of ["中文项目", "space name", "a+b #?%&", "literal%20name"]) {
+  for (const name of ["中文项目", "space name", "a+b #?%&", "literal%20name"].filter(windowsSafe)) {
     const actual = dir(name);
     const url = pathToFileURL(actual).href;
     assert.equal(normalizeSessionCwd(url), actual);
@@ -117,7 +133,9 @@ function unchangedWithoutStat(input: string) {
 }
 
 test("leaves relative paths, other schemes and plain paths untouched", () => {
-  for (const path of ["", "relative%20dir", "./%E4%B8%AD", "../space%20name", "~/space%20name", "https://example.test/a%20b", "C:\\a%20b", "/plain/中文/./dir", "/plain/a+b"]) {
+  const paths = ["", "relative%20dir", "./%E4%B8%AD", "../space%20name", "~/space%20name", "https://example.test/a%20b", "C:\\a%20b", "/plain/中文/./dir", "/plain/a+b"];
+  // "C:\a%20b" is relative on POSIX but an absolute candidate on Windows.
+  for (const path of process.platform === "win32" ? paths.filter(p => !p.startsWith("C:")) : paths) {
     unchangedWithoutStat(path);
   }
 });

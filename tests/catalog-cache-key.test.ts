@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { delimiter } from "node:path";
 import type { ProviderCatalogOptions, ProviderLaunch } from "@getpaseo/plugin/server/provider";
 import { getCatalogCacheKey } from "../server/catalog-cache-key.ts";
 import { provider } from "../server/provider.ts";
@@ -121,9 +122,11 @@ for (const name of [
 
 for (const name of ["PATH", "SSL_CERT_DIR", "XDG_CONFIG_DIRS", "XDG_DATA_DIRS"]) {
   test(`${name} checks every path-list entry, including empty entries`, async () => {
-    for (const value of ["", ".", "relative", "/absolute:relative", "/absolute:", ":/absolute", "/absolute::/other"])
+    // Entries are split on the platform delimiter, as the code under test does.
+    const d = delimiter;
+    for (const value of ["", ".", "relative", `/absolute${d}relative`, `/absolute${d}`, `${d}/absolute`, `/absolute${d}${d}/other`])
       assert.equal(await key({ env: { ...launch.env, [name]: value } }), undefined);
-    assert.match((await key({ env: { ...launch.env, [name]: "/absolute:/other" } }))!, /^v1:[a-f0-9]{64}$/);
+    assert.match((await key({ env: { ...launch.env, [name]: `/absolute${d}/other` } }))!, /^v1:[a-f0-9]{64}$/);
     const env = { ...launch.env };
     delete env[name];
     assert.match((await key({ env }))!, /^v1:[a-f0-9]{64}$/);

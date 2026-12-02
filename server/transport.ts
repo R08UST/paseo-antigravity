@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import type { Readable, Writable } from "node:stream";
 import { StringDecoder } from "node:string_decoder";
 import type { AcpStream, AcpStreamMessage } from "@getpaseo/plugin/server/acp";
 import type { ProviderLaunch } from "@getpaseo/plugin/server/provider";
@@ -78,8 +79,19 @@ export function createTransport(
     // Windows: the Job Object helper owns the tree; detached would only open a console.
     detached: !win,
     windowsHide: true,
-    stdio: "pipe",
+    // Windows: the CLI's pipes travel as fds 3-5 and the helper hands them over and
+    // drops its copies, so pipe closure behaves exactly like a direct spawn. fd 6 is
+    // a sentinel only the CLI inherits: its EOF means the CLI itself has exited.
+    stdio: win ? ["ignore", "ignore", "ignore", "pipe", "pipe", "pipe", "pipe"] : "pipe",
   });
+  const [stdin, stdout, stderr, sentinel] = (
+    win ? child.stdio.slice(3, 7) : [child.stdin, child.stdout, child.stderr]
+  ) as [Writable, Readable, Readable, Readable?];
+  let treeExited = false;
+  if (sentinel) {
+    const exitedTree = () => { treeExited = true; };
+    sentinel.once("end", exitedTree).once("close", exitedTree).once("error", exitedTree).resume();
+  }
   const watch = new Watch(limits, stallConfig);
   const toolResults = new ToolResultMapper();
   const loadBoundary = new LoadBoundary();
@@ -104,7 +116,7 @@ export function createTransport(
     failure: string | undefined;
   let rejectPendingWrite: (() => void) | undefined;
   let groupClosing: Promise<string | undefined> | undefined;
-  const stopOwned = () => (groupClosing ??= stopProcessGroup(child.pid));
+  const stopOwned = () => (groupClosing ??= stopProcessGroup(child.pid, undefined, () => treeExited));
   let exitTimer: ReturnType<typeof setTimeout> | undefined;
   let exitInfo:
     | { code: number | null; signal: NodeJS.Signals | null }
@@ -139,7 +151,7 @@ export function createTransport(
       // A Web Streams abort/close queues behind an in-flight write. Release it
       // from this owned, out-of-band close path before waiting for process reap.
       rejectPendingWrite?.();
-      child.stdin.destroy();
+      stdin.destroy();
       watch.dispose();
       try {
         const error = await stopOwned();
@@ -148,9 +160,10 @@ export function createTransport(
           hint(error);
         }
       } finally {
-        child.stdin.destroy();
-        child.stdout.destroy();
-        child.stderr.destroy();
+        stdin.destroy();
+        stdout.destroy();
+        stderr.destroy();
+        sentinel?.destroy();
       }
     })().finally(finish));
   const fail = (message: string) => {
@@ -274,7 +287,7 @@ export function createTransport(
           controller.desiredSize !== null &&
           controller.desiredSize > 0
         ) {
-          child.stdout.resume();
+          stdout.resume();
         }
         try {
           const next = await reader.read();
@@ -321,7 +334,7 @@ export function createTransport(
           };
           rejectPendingWrite = () => complete(new Error("closed"));
           try {
-            child.stdin.write(JSON.stringify(frame) + "\n", error => {
+            stdin.write(JSON.stringify(frame) + "\n", error => {
               if (settled) return;
               if (error && !closed) {
                 recordFailure("Antigravity stdin pipe closed.");
@@ -343,33 +356,33 @@ export function createTransport(
   child.once("error", () =>
     fail("Failed to start official agy; check Paseo's executable path."),
   );
-  child.stdin.on("error", () => {
+  stdin.on("error", () => {
     if (!closed) {
       recordFailure("Antigravity stdin pipe closed.");
       drainThenClose();
     }
   });
-  child.stdout.on("error", () => fail("Failed to read from Antigravity stdout pipe."));
-  child.stderr.resume();
-  child.stdout.on("data", (chunk: Buffer) => {
+  stdout.on("error", () => fail("Failed to read from Antigravity stdout pipe."));
+  stderr.resume();
+  stdout.on("data", (chunk: Buffer) => {
     if (closed) return;
     try {
       buffer += decoder.write(chunk);
       consume();
       if (controller.desiredSize !== null && controller.desiredSize <= 0)
-        child.stdout.pause();
+        stdout.pause();
     } catch (e) {
       fail(e instanceof Error ? e.message : "ACP protocol error.");
     }
   });
-  child.stdout.once("end", endOutput);
+  stdout.once("end", endOutput);
   child.once("exit", (code, signal) => {
     exitInfo = { code, signal };
     // The Windows helper reports what a direct spawn would have raised itself.
     if (win && code === JOB_START_FAILED) fail("Failed to start official agy; check Paseo's executable path.");
     if (win && code === JOB_SETUP_FAILED) fail("Could not create a Windows Job Object; the CLI process tree cannot be managed.");
     exited();
-    if (child.stdout.readableEnded) void endOutput();
+    if (stdout.readableEnded) void endOutput();
     else drainThenClose();
   });
   return {

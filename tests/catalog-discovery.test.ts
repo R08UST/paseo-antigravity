@@ -1,4 +1,4 @@
-import test from "node:test";
+import test, { after } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -7,6 +7,7 @@ import type {
   ProviderCatalog, ProviderCatalogOptions, ProviderConnection, ProviderEvent, ProviderLaunch,
 } from "@getpaseo/plugin/server/provider";
 import { provider } from "../server/provider.ts";
+import { posixOnly } from "./platform.ts";
 
 // A disposable local executable named agy exercises the same launch shape as the
 // official CLI. No real agy, credentials, network, or saved conversations are used.
@@ -38,9 +39,16 @@ require('node:readline').createInterface({input:process.stdin}).on('line', line 
 });
 `;
 
+// The mock CLI is an executable shebang script named agy. Windows cannot execute it
+// directly, so it runs as `node agy` there, which no longer looks like the official
+// command; only the coalescing test depends on that.
+const shebangFixture = posixOnly("coalescing needs a directly executable command named agy");
+// Removed after every connection has closed: Windows cannot delete a live CLI's cwd.
+const roots: string[] = [];
+after(() => roots.forEach(root => rmSync(root, { recursive: true, force: true })));
 function fixture(t: test.TestContext) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "catalog-probe-")));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  roots.push(root);
   const command = join(root, "agy");
   const log = join(root, "wire.jsonl");
   writeFileSync(command, `#!${process.execPath}\n${mock}`, { mode: 0o755 });
@@ -50,7 +58,10 @@ function fixture(t: test.TestContext) {
     mkdirSync(cwd);
     return cwd;
   });
-  const launch: ProviderLaunch = { command, args: ["acp", "--disable-telemetry"], env: { FIXTURE_LOG: log } };
+  const args = ["acp", "--disable-telemetry"], env = { FIXTURE_LOG: log };
+  const launch: ProviderLaunch = process.platform === "win32"
+    ? { command: process.execPath, args: [command, ...args], env }
+    : { command, args, env };
   const targets: ProviderCatalogOptions[] = [
     { scope: "global" }, ...workspaces.map(cwd => ({ scope: "workspace" as const, cwd })),
   ];
@@ -118,7 +129,7 @@ function host(launch: ProviderLaunch, t: test.TestContext) {
   };
 }
 
-test("equivalent targets coalesce real SDK mock discovery, including subsequent refresh", { timeout: 20000 }, async t => {
+test("equivalent targets coalesce real SDK mock discovery, including subsequent refresh", { ...shebangFixture, timeout: 20000 }, async t => {
   const f = fixture(t), h = host(f.launch, t);
   const initial = await Promise.all(f.targets.map(target => h.load(target)));
   initial.forEach(value => assert.deepEqual(value, initial[0]));
